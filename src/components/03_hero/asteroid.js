@@ -33,6 +33,8 @@ const SHOCK_V = 1.8; // 1/s
 const shockArrival = (r) =>
   -Math.log(1 - Math.min(r, SHOCK_R * 0.95) / SHOCK_R) / SHOCK_V;
 
+const SPARKS = 32; // sparks that break off on the way
+
 const FIRE = `
 uniform vec3 uC1;
 uniform vec3 uC3;
@@ -83,6 +85,7 @@ float fbm3(vec3 p, int oct) {
 
 const SCENE_FRAG = `#version 300 es
 precision highp float;
+#define SPARKS ${SPARKS}
 in vec2 vUv;
 out vec4 outColor;
 uniform vec2 uRes;      // pixels
@@ -97,6 +100,10 @@ uniform float uBody;    // 0..1 rock, plasma and embers
 uniform float uImpact;  // seconds since the impact, < 0 before
 uniform vec2 uHit;      // point of impact, pixels (y down)
 uniform float uPx;      // pixels per CSS px
+// sparks shed along the path: xyz world, w = age / life (0..1, else off)
+uniform float uKeep;    // share of the trail embers still there (1 .. few)
+uniform vec4 uSpark[SPARKS];
+uniform vec4 uSparkV[SPARKS]; // xyz velocity (world/s), w seed
 ${COMMON}
 ${FIRE}
 
@@ -304,6 +311,8 @@ void main() {
       float g = exp(-dist * dist / (size * size)) * (1.0 - 0.6 * sc);
       // dimmer close to the camera (they would look like blobs)
       g *= smoothstep(4.0, 10.0, tp);
+      // fewer and fewer the closer the rock gets to the triangle
+      g *= 1.0 - smoothstep(uKeep - 0.12, uKeep, fract(h.x * 7.31 + h.z * 3.17));
       embers += plasma(0.85 - life * 0.5, h.z) * g * (1.0 - life) * 1.2 * uHeat;
     }
   }
@@ -318,6 +327,34 @@ void main() {
   }
   col *= uBody;
   alpha *= uBody;
+
+  // ---- sparks that broke off and stay behind on the path, burning out ----
+  for (int i = 0; i < SPARKS; i++) {
+    float k = uSpark[i].w;
+    if (k <= 0.0 || k >= 1.0) continue;
+    vec3 P = uSpark[i].xyz;
+    vec3 V = uSparkV[i].xyz;
+    float sd = uSparkV[i].w;
+    // motion blur: a streak back along its own velocity
+    vec3 seg = -V * 0.035;
+    float bb = dot(rd, seg);
+    float cc = dot(seg, seg);
+    float dd = dot(rd, -P);
+    float ee = dot(seg, -P);
+    float den = max(cc - bb * bb, 1e-6);
+    float sc = clamp((ee - bb * dd) / den, 0.0, 1.0);
+    vec3 Q = P + seg * sc;
+    float tp = dot(Q, rd);
+    if (tp < 0.5 || tp > tRock) continue;
+    float dpx = length(Q - rd * tp) / tp * uF / uPx;   // CSS px
+    float size = mix(1.5, 0.7, k);
+    float g = exp(-dpx * dpx / (size * size)) * (1.0 - 0.7 * sc);
+    // white hot when it breaks off, cooling into the site colours, out
+    float flick = 0.75 + 0.25 * sin(uTime * (30.0 + 25.0 * sd) + sd * 40.0);
+    float fade = (1.0 - smoothstep(0.35, 1.0, k)) * smoothstep(0.0, 0.02, k);
+    vec3 c = mix(vec3(1.0, 0.97, 0.92) * 2.2, plasma(0.75 - k * 0.45, sd), smoothstep(0.0, 0.45, k));
+    col += c * g * fade * flick * 1.4;
+  }
 
   // ---- impact on the triangle (CSS px) ----
   if (uImpact >= 0.0) {
@@ -642,6 +679,9 @@ function createRenderer(canvas) {
       gl.uniform1f(sp.u.uPx, s.px);
       gl.uniform3fv(sp.u.uC1, s.c1);
       gl.uniform3fv(sp.u.uC3, s.c3);
+      gl.uniform1f(sp.u.uKeep, s.keep);
+      gl.uniform4fv(sp.u.uSpark, s.sparks.pos);
+      gl.uniform4fv(sp.u.uSparkV, s.sparks.vel);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       if (s.debris && s.debris.count && dTex) {
         const dp = P.debris;
@@ -800,6 +840,63 @@ function randomPath(W, H, hit) {
     axis: axis.map((x) => x / l),
     spin: rnd(0.9, 1.8) * (Math.random() < 0.5 ? -1 : 1),
   };
+}
+
+// ---- sparks shed on the way --------------------------------------------
+// Each slot breaks off once, at its own moment of the flight, from the
+// rock's surface; it keeps a little of the rock's speed (so it falls
+// behind, on the path), slows down, sinks and burns out.
+function shedSparks(n) {
+  return Array.from({ length: n }, (_, i) => {
+    const dir = [rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)];
+    const l = Math.hypot(...dir) || 1;
+    return {
+      at: FLIGHT * (0.1 + (0.86 * (i + rnd(0, 1))) / n),
+      life: rnd(2.6, 4.0),
+      dir: dir.map((x) => x / l),
+      keep: rnd(0.12, 0.3),
+      kick: rnd(0.6, 1.8),
+      seed: Math.random(),
+    };
+  });
+}
+// Share of the white embers still around at time t of the flight.
+const emberKeep = (t) => {
+  const u = Math.min(1, Math.max(0, t / FLIGHT));
+  return 1 - 0.95 * smooth(0.3, 1, u);
+};
+function sparkFrame(sparks, t, at, fc, out) {
+  const DRAG = 2.2;
+  sparks.forEach((s, i) => {
+    const age = t - s.at;
+    const k = age / s.life;
+    const o = i * 4;
+    // fewer break off the closer the rock gets to the triangle
+    if (age <= 0 || k >= 1 || s.seed > emberKeep(s.at)) {
+      out.pos[o + 3] = -1;
+      return;
+    }
+    const a = at(s.at);
+    const b = at(s.at + 0.01);
+    const d = -a[2];
+    // the rock's velocity then, world/s
+    const rv = [0, 1, 2].map((j) => (b[j] - a[j]) / 0.01);
+    const v0 = rv.map((x, j) => x * s.keep + s.dir[j] * s.kick);
+    const decay = Math.exp(-DRAG * age);
+    const travel = (1 - decay) / DRAG;
+    const g = (25 * d) / fc; // ~25 CSS px/s² on screen
+    for (let j = 0; j < 3; j++) {
+      out.pos[o + j] =
+        a[j] +
+        s.dir[j] * 0.95 +
+        v0[j] * travel -
+        (j === 1 ? 0.5 * g * age * age : 0);
+      out.vel[o + j] = v0[j] * decay - (j === 1 ? g * age : 0);
+    }
+    out.pos[o + 3] = k;
+    out.vel[o + 3] = s.seed;
+  });
+  return out;
 }
 
 // ---- timeline ---------------------------------------------------------
@@ -1295,6 +1392,11 @@ export function launchAsteroid({
     return { x: h.x + hitOff.x, y: h.y + hitOff.y };
   };
   const path = randomPath(view.w, view.h, hitAt());
+  const sparks = shedSparks(SPARKS);
+  const sparkBuf = {
+    pos: new Float32Array(SPARKS * 4).fill(-1),
+    vel: new Float32Array(SPARKS * 4),
+  };
   // The picture the debris is cut from (made at the impact).
   let tex = { scale: 1, W: 1, H: 1 };
   let frame = 0;
@@ -1383,6 +1485,14 @@ export function launchAsteroid({
       c1,
       c3,
       debris: { data: geometry, count: debrisCount },
+      keep: emberKeep(t),
+      sparks: sparkFrame(
+        sparks,
+        t,
+        (x) => flight(x, view.w, view.h, hp, fc, FLIGHT, path).pos,
+        fc,
+        sparkBuf,
+      ),
     });
   };
   const tick = (ms) => {
