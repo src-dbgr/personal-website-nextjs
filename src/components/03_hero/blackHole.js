@@ -26,6 +26,8 @@ uniform float uHole;    // horizon radius in CSS px
 uniform float uTime;
 uniform float uDark;
 uniform float uIntro;    // seconds since the supernova (>= INTRO: settled)
+uniform float uImpact;   // seconds since an asteroid hit (asteroid.js), < 0: none
+uniform float uTwist;    // extra turn of the vortex while it swallows (rad)
 uniform vec3 uC1;
 uniform vec3 uC2;
 uniform vec3 uC3;
@@ -101,6 +103,13 @@ void main() {
               * exp(-t * 0.9) * (1.0 - smoothstep(2.4, 3.2, t));
   // The shock front pushes the dust outwards a little.
   d *= 1.0 - 0.25 * shock;
+  // Asteroid impact: a fast ripple runs through the dust and lights it up.
+  float rip = 0.0;
+  if (uImpact >= 0.0) {
+    float ripR = 1400.0 * (1.0 - exp(-uImpact * 1.8));
+    rip = exp(-pow((r - ripR) / (30.0 + 70.0 * uImpact), 2.0)) * exp(-uImpact * 1.1);
+    d *= 1.0 - 0.2 * rip;
+  }
   float hole = uHole * form;
   float E = hole * 1.9;                      // Einstein radius
   float bend = E * E / (r * r);
@@ -108,6 +117,8 @@ void main() {
   // sways a little; the motion is a uniform rotation of the whole backdrop,
   // so the structure never winds up into fine rings over time.
   float ang = bend * (1.6 + 0.25 * sin(uTime * 0.11)) + uTime * 0.045;
+  // Swallowing: the vortex turns faster, the more the closer to the centre.
+  ang += uTwist * exp(-r / 260.0);
   float c = cos(ang);
   float s = sin(ang);
   vec2 dr = vec2(c * d.x - s * d.y, s * d.x + c * d.y);
@@ -117,10 +128,12 @@ void main() {
   // Light (or ink) piles up close to the hole (lensing magnification).
   col *= 1.0 + 0.8 * smoothstep(E * 2.0, E * 0.9, r + 1e-3);
   // Before the supernova the dust is faint; the blast lights it up.
-  col *= mix(0.25, 1.0, smoothstep(0.1, 2.2, t)) + 1.6 * shock;
+  col *= mix(0.25, 1.0, smoothstep(0.1, 2.2, t)) + 1.6 * shock + 2.2 * rip;
 
   // Photon ring and horizon.
   float ring = exp(-pow((r - hole * 1.5) / (max(hole, 1.0) * 0.12), 2.0)) * form;
+  // the photon ring flares on impact
+  if (uImpact >= 0.0) ring *= 1.0 + 2.5 * exp(-uImpact * 1.8);
   vec3 ringCol = mix(uC1, uC3, 0.5 + 0.5 * sin(atan(d.y, d.x) * 2.0 + uTime * 0.4));
   // Light theme: a thin bright ring, lighter than the beige.
   float ringA = ring * (uDark > 0.5 ? 0.45 : 0.55);
@@ -196,6 +209,8 @@ export function createBlackHole(canvas) {
     "uTime",
     "uDark",
     "uIntro",
+    "uImpact",
+    "uTwist",
     "uC1",
     "uC2",
     "uC3",
@@ -221,8 +236,12 @@ export function createBlackHole(canvas) {
     },
     // cx, cy, hole: CSS px.
     // intro: seconds since the supernova started (INTRO or more: settled).
-    draw(time, dark, cx, cy, hole, intro = INTRO) {
+    // impact: seconds since an asteroid hit, -1: none.
+    // twist: extra turn of the vortex (rad).
+    draw(time, dark, cx, cy, hole, intro = INTRO, impact = -1, twist = 0) {
       gl.uniform1f(u.uIntro, Math.min(intro, INTRO));
+      gl.uniform1f(u.uImpact, impact);
+      gl.uniform1f(u.uTwist, twist);
       gl.uniform1f(u.uTime, time);
       gl.uniform1f(u.uDark, dark ? 1 : 0);
       gl.uniform2f(u.uCenter, cx * scale, cy * scale);

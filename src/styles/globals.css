@@ -1918,6 +1918,41 @@ body:not(.dark-theme) .pulse-bubble {
   }
 }
 
+/* Asteroid (asteroid.js, after a click on the triangle): its canvas lies
+   over the whole hero and never takes clicks. */
+.hero-asteroid {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 5;
+  pointer-events: none;
+}
+/* While the hero lies in pieces the real text is only transparent (it
+   stays for screen readers), then it comes back after the eruption. */
+.hero-description-wrapper.ast-gone {
+  opacity: 0;
+  pointer-events: none;
+}
+.hero-img #logo_2.ast-gone {
+  visibility: hidden;
+}
+.ast-reform {
+  animation: ast-reform 1.2s cubic-bezier(0.2, 0.8, 0.3, 1) 0.45s both;
+}
+@keyframes ast-reform {
+  from {
+    opacity: 0;
+    transform: translateX(70px) scale(0.94);
+    filter: blur(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
 .hero-info h4 {
   color: var(--clr-dark);
   font-family: var(--ff-ternary);

@@ -7,6 +7,11 @@ import { createBlackHole, INTRO } from "./blackHole";
  * (where the triangle shows, CSS), only while visible, ~30 fps at half
  * resolution;
  * prefers-reduced-motion shows a still frame, without WebGL nothing.
+ *
+ * A click on the triangle also sends an asteroid at it (asteroid.js,
+ * loaded when the triangle is hovered or clicked): on impact the hole
+ * closes step by step while it swallows the hero's debris, then erupts
+ * with its supernova intro again and the triangle springs out of it.
  */
 
 const RES = 0.5; // canvas pixels per CSS px
@@ -86,11 +91,37 @@ const HeroBlackHole = () => {
       );
       readPalette();
     };
+    // Asteroid impact: the hole flinches, then closes step by step as it
+    // swallows the debris (fed: 0..1, from asteroid.js) down to a small
+    // point; it comes back with the supernova.
+    let impactAt = null;
+    let fed = 0;
+    let shown = 0;
+    let twist = 0; // extra turn of the vortex (rad), spins up as it closes
+    let twistAt = 0;
+    const swell = (t) => {
+      if (impactAt === null) return 1;
+      const k = Math.max(0, t - impactAt);
+      const jolt = 0.12 * Math.sin(Math.min(k / 0.18, 1) * Math.PI);
+      shown += (fed - shown) * 0.12;
+      twist += Math.min(0.1, Math.max(0, t - twistAt)) * (0.5 + 7 * shown);
+      twistAt = t;
+      return 1 + jolt - 0.96 * shown;
+    };
     const render = (t) => {
       const r = anchor.size;
       // Fixed at the triangle's centre; it only breathes slowly (+-6 %).
-      const size = r * 0.4 * (1 + 0.06 * Math.sin(t * 0.25));
-      hole.draw(t, isDark(), anchor.x, anchor.y, size, introAt(t));
+      const size = r * 0.4 * (1 + 0.06 * Math.sin(t * 0.25)) * swell(t);
+      hole.draw(
+        t,
+        isDark(),
+        anchor.x,
+        anchor.y,
+        size,
+        introAt(t),
+        impactAt === null ? -1 : t - impactAt,
+        twist,
+      );
       canvas.classList.add("is-drawn");
     };
     let located = 0;
@@ -134,7 +165,104 @@ const HeroBlackHole = () => {
     });
     mo.observe(document.body, { attributes: true, attributeFilter: ["class"] });
 
+    // Click on the triangle: asteroid (one at a time; a click during the
+    // intro waits for its end). The triangle's own click wave
+    // (useLiquidMetal.js) stays as it is. Hovering it loads the module and
+    // compiles the shaders ahead, so the first click starts at once.
+    let alive = true;
+    let busy = false;
+    let stopAsteroid = null;
+    let waiting = 0;
+    const loadAsteroid = () => import("./asteroid");
+    // Impact: the camera punches in towards the hole (a quick zoom that
+    // settles) and shakes.
+    const shake = () => {
+      const box = canvas.parentElement;
+      const origin = `${anchor.x.toFixed(0)}px ${anchor.y.toFixed(0)}px`;
+      const frames = [];
+      for (let i = 0; i <= 14; i++) {
+        const k = Math.pow(1 - i / 14, 2) * 9;
+        const zoom = i === 0 ? 1 : 1 + 0.035 * Math.exp(-(i - 1) * 0.45);
+        const dx = ((Math.random() - 0.5) * 2 * k).toFixed(1);
+        const dy = ((Math.random() - 0.5) * 2 * k).toFixed(1);
+        frames.push({
+          transformOrigin: origin,
+          transform: `translate(${dx}px, ${dy}px) scale(${zoom.toFixed(4)})`,
+        });
+      }
+      frames[frames.length - 1].transform = "none";
+      box?.animate?.(frames, { duration: 700, easing: "linear" });
+    };
+    const launch = (logo, shape) => {
+      waiting = 0;
+      loadAsteroid()
+        .then(({ launchAsteroid }) => {
+          if (!alive) return;
+          const style = getComputedStyle(canvas);
+          const colour = (name) =>
+            style.getPropertyValue(name).trim().split(/\s+/).map(Number);
+          stopAsteroid = launchAsteroid({
+            container: canvas.parentElement,
+            hole: () => anchor,
+            dark: isDark,
+            colours: [colour("--liquid-c1"), colour("--liquid-c3")],
+            onImpact: () => {
+              impactAt = now();
+              twistAt = impactAt;
+              shake();
+              loop();
+            },
+            onFeed: (share) => {
+              fed = share;
+            },
+            onSupernova: () => {
+              impactAt = null;
+              fed = 0;
+              shown = 0;
+              twist = 0;
+              introStart = now();
+              // Restart the triangle's spring out of the flash (globals.css).
+              hero?.classList.remove("bh-intro");
+              void hero?.offsetWidth;
+              hero?.classList.add("bh-intro");
+              loop();
+            },
+            onDone: () => {
+              stopAsteroid = null;
+              busy = false;
+            },
+          });
+        })
+        .catch(() => {
+          busy = false;
+        });
+    };
+    const onClick = (event) => {
+      if (still || busy || !visible || !event.isTrusted) return;
+      const logo = event.target.closest?.("#logo_2");
+      const shape = logo?.querySelector(".liquid-logo-svg");
+      if (!shape) return;
+      busy = true;
+      const wait = INTRO - introAt(now());
+      if (wait > 0)
+        waiting = setTimeout(() => launch(logo, shape), wait * 1000);
+      else launch(logo, shape);
+    };
+    const onHover = (event) => {
+      if (still || !event.target.closest?.("#logo_2")) return;
+      loadAsteroid()
+        .then(({ prewarm }) => alive && prewarm())
+        .catch(() => {});
+    };
+    hero?.addEventListener("pointerover", onHover);
+    hero?.addEventListener("click", onClick);
+
     return () => {
+      alive = false;
+      clearTimeout(waiting);
+      hero?.removeEventListener("click", onClick);
+      hero?.removeEventListener("pointerover", onHover);
+      stopAsteroid?.();
       hero?.classList.remove("bh-intro", "bh-nointro");
       io.disconnect();
       ro.disconnect();
