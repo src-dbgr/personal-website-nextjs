@@ -101,6 +101,12 @@ uniform float uImpact;  // seconds since the impact, < 0 before
 uniform vec2 uHit;      // point of impact, pixels (y down)
 uniform float uImpact2; // the second rock (double impact), < 0: none yet
 uniform vec2 uHit2;
+uniform vec3 uPos2;     // the second rock in flight (uBody2 > 0)
+uniform vec3 uVel2;
+uniform mat3 uRot2;
+uniform float uHeat2;
+uniform float uBody2;
+uniform float uKeep2;
 uniform float uPx;      // pixels per CSS px
 // sparks shed along the path: xyz world, w = age / life (0..1, else off)
 uniform float uKeep;    // share of the trail embers still there (1 .. few)
@@ -189,33 +195,29 @@ vec3 impactFx(float t, vec2 hit, vec2 px, float count, float seed) {
   return e;
 }
 
-void main() {
-  vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
-  vec3 rd = normalize(vec3((px.x - uRes.x * 0.5) / uF, -(px.y - uRes.y * 0.5) / uF, -1.0));
-  vec3 ro = vec3(0.0);
-
-  vec3 col = vec3(0.0);   // premultiplied HDR
-  float alpha = 0.0;
-  float tRock = 1e9;
-
+// ---- a rock with its plasma envelope, trail and embers ----
+// P position, V direction of flight, R world -> rock, H heat, B body
+// (0..1), K share of the trail embers still there; drawn over col/alpha.
+void rockPass(vec3 ro, vec3 rd, vec3 P, vec3 V, mat3 R, float H, float B, float K, float seed, inout vec3 col, inout float alpha, inout float tRock) {
   // ---- rock ----
-  vec2 bs = sphere(ro, rd, uPos, 1.6);
+  vec2 bs = sphere(ro, rd, P, 1.6);
+  float tR = 1e9;
   vec3 rockCol = vec3(0.0);
-  if (uBody > 0.0 && bs.y > 0.0) {
+  if (B > 0.0 && bs.y > 0.0) {
     float t = max(bs.x, 0.0);
     bool hit = false;
     for (int i = 0; i < 90; i++) {
-      vec3 p = uRot * (ro + rd * t - uPos);
+      vec3 p = R * (ro + rd * t - P);
       float d = rockSDF(p);
       if (d < 0.0008 * t) { hit = true; break; }
       t += d;
       if (t > bs.y) break;
     }
     if (hit) {
-      tRock = t;
-      vec3 pl = uRot * (ro + rd * t - uPos);
+      tR = t;
+      vec3 pl = R * (ro + rd * t - P);
       vec3 nl = rockNormal(pl);
-      vec3 n = transpose(uRot) * nl;              // world normal
+      vec3 n = transpose(R) * nl;              // world normal
       vec3 v = -rd;
       // ambient occlusion from the SDF
       float ao = 0.0;
@@ -229,8 +231,8 @@ void main() {
       float cav = clamp(-rockShape(pl) * 6.0 + 0.5, 0.0, 1.0);
       vec3 albedo = mix(vec3(0.045, 0.04, 0.038), vec3(0.16, 0.145, 0.13), smoothstep(0.35, 0.7, var));
       albedo *= mix(1.0, 0.6, cav);
-      float lead = dot(n, uVel);                  // faces the flight direction
-      float hot = smoothstep(-0.15, 0.85, lead) * uHeat;
+      float lead = dot(n, V);                  // faces the flight direction
+      float hot = smoothstep(-0.15, 0.85, lead) * H;
       albedo *= mix(1.0, 0.45, hot);              // scorched
       // key light (sun, top left front), plasma light from ahead, ambient
       vec3 L = normalize(vec3(-0.55, 0.65, 0.5));
@@ -240,14 +242,14 @@ void main() {
       vec3 sky = uDark > 0.5 ? vec3(0.08, 0.16, 0.13) : vec3(0.22, 0.21, 0.2);
       vec3 ground = uDark > 0.5 ? vec3(0.09, 0.05, 0.1) : vec3(0.14, 0.12, 0.12);
       vec3 amb = mix(ground, sky, n.y * 0.5 + 0.5) * ao;
-      vec3 plasmaL = mix(uC1, uC3, 0.45) * pow(max(lead * 0.5 + 0.5, 0.0), 5.0) * 1.1 * uHeat;
+      vec3 plasmaL = mix(uC1, uC3, 0.45) * pow(max(lead * 0.5 + 0.5, 0.0), 5.0) * 1.1 * H;
       rockCol = albedo * (vec3(1.0, 0.96, 0.9) * dif * 2.6 * mix(0.35, 1.0, ao) + amb + plasmaL * ao) + spec * dif;
       // incandescence: molten leading face and glowing cracks
       float crackN = fbm3(pl * 2.6 + 11.0, 5);
       float crack = 1.0 - smoothstep(0.0, 0.018, abs(crackN - 0.5));
       crack *= cav * 0.7 + 0.3;
       float flicker = 0.85 + 0.15 * sin(uTime * 13.0 + crackN * 40.0);
-      float edgeHot = smoothstep(0.55, 0.95, lead) * uHeat;
+      float edgeHot = smoothstep(0.55, 0.95, lead) * H;
       float seam = crack * (0.25 + 0.75 * hot);
       float hue = 0.5 + 0.5 * sin(crackN * 30.0 + uTime * 1.5);
       rockCol += plasma(0.55 + 0.35 * seam, hue) * seam * 0.9 * flicker;
@@ -257,30 +259,30 @@ void main() {
       rockCol += mix(uC1, uC3, film) * pow(max(dot(n, hh), 0.0), 8.0) * 0.35 * dif;
       // fresnel: plasma wrapping around the limb
       float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
-      rockCol += mix(uC1, uC3, 0.5 + 0.5 * n.y) * fres * 1.1 * uHeat * smoothstep(-0.2, 0.8, lead);
+      rockCol += mix(uC1, uC3, 0.5 + 0.5 * n.y) * fres * 1.1 * H * smoothstep(-0.2, 0.8, lead);
     }
   }
 
   // ---- plasma envelope and trail (volumetric, front to back) ----
   const float LEN = 12.0;
-  vec3 back = -uVel;
-  vec3 mid = uPos + back * (LEN * 0.5 - 1.0);
+  vec3 back = -V;
+  vec3 mid = P + back * (LEN * 0.5 - 1.0);
   vec2 vb = sphere(ro, rd, mid, LEN * 0.5 + 3.0);
   vec3 fire = vec3(0.0);
   float trans = 1.0;
-  if (uBody > 0.0 && vb.y > 0.0) {
+  if (B > 0.0 && vb.y > 0.0) {
     // frame along the flight
     vec3 ax = normalize(cross(back, abs(back.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0)));
     vec3 ay = cross(back, ax);
     float t0 = max(vb.x, 0.5);
-    float t1 = min(vb.y, tRock);
+    float t1 = min(vb.y, tR);
     const int STEPS = 72;
     float dt = (t1 - t0) / float(STEPS);
     float jitter = hash13(vec3(gl_FragCoord.xy, uTime * 60.0));
     float t = t0 + dt * jitter;
     for (int i = 0; i < STEPS; i++) {
       if (t > t1 || trans < 0.02) break;
-      vec3 q = ro + rd * t - uPos;
+      vec3 q = ro + rd * t - P;
       float z = dot(q, back);                       // distance behind the centre
       vec3 radial = q - back * z;
       float r = length(radial);
@@ -305,7 +307,7 @@ void main() {
         // temperature: a hot shock cap in front, cooling fast behind
         float cool = exp(-max(z, 0.0) * 0.3);
         float cap = exp(-pow((r - 1.15) / 0.25, 2.0)) * (1.0 - smoothstep(-0.2, 0.9, z));
-        float temp = clamp((0.12 + 0.45 * cool + 0.6 * cap) * uHeat + (n1 - 0.5) * 0.2, 0.0, 1.0);
+        float temp = clamp((0.12 + 0.45 * cool + 0.6 * cap) * H + (n1 - 0.5) * 0.2, 0.0, 1.0);
         // aurora bands: green and purple drifting along the trail
         float hue = 0.5 + 0.5 * sin(z * 0.55 - uTime * 3.0 + n1 * 5.0);
         vec3 em = plasma(temp, hue) * 0.8;
@@ -322,49 +324,67 @@ void main() {
 
   // embers flaking off the hot face and drifting back
   vec3 embers = vec3(0.0);
-  if (uBody > 0.0) {
+  if (B > 0.0) {
     vec3 ax = normalize(cross(back, abs(back.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0)));
     vec3 ay = cross(back, ax);
     for (int i = 0; i < 28; i++) {
-      vec3 h = hash33(vec3(float(i), 3.1, 7.7));
+      vec3 h = hash33(vec3(float(i), 3.1 + seed, 7.7));
       float life = fract(h.x + uTime * (0.55 + h.y * 0.9));
       float zz = 0.6 + life * (3.0 + h.z * 6.0);
       float ang = h.y * 6.2832 + uTime * (h.z - 0.5) * 2.0;
       float rr = 0.7 + life * (0.6 + 2.2 * h.x) * (0.4 + h.z);
-      vec3 P = uPos + back * zz + (ax * cos(ang) + ay * sin(ang)) * rr;
-      // a short streak (motion blur) from P backwards: distance from the
-      // view ray to the segment P .. P + back * 0.4
+      vec3 E = P + back * zz + (ax * cos(ang) + ay * sin(ang)) * rr;
+      // a short streak (motion blur) from E backwards: distance from the
+      // view ray to the segment E .. E + back * 0.4
       vec3 seg = back * 0.4;
       float bb = dot(rd, seg);
       float cc = dot(seg, seg);
-      float dd = dot(rd, -P);
-      float ee = dot(seg, -P);
+      float dd = dot(rd, -E);
+      float ee = dot(seg, -E);
       float den = max(cc - bb * bb, 1e-5);
       float sc = clamp((ee - bb * dd) / den, 0.0, 1.0);
-      vec3 Q = P + seg * sc;
+      vec3 Q = E + seg * sc;
       float tp = dot(Q, rd);
-      if (tp < 0.5 || tp > tRock) continue;
+      if (tp < 0.5 || tp > tR) continue;
       float dist = length(Q - rd * tp);
       float size = 0.018 * (1.0 - life * 0.6);
       float g = exp(-dist * dist / (size * size)) * (1.0 - 0.6 * sc);
       // dimmer close to the camera (they would look like blobs)
       g *= smoothstep(4.0, 10.0, tp);
       // fewer and fewer the closer the rock gets to the triangle
-      g *= 1.0 - smoothstep(uKeep - 0.12, uKeep, fract(h.x * 7.31 + h.z * 3.17));
-      embers += plasma(0.85 - life * 0.5, h.z) * g * (1.0 - life) * 1.2 * uHeat;
+      g *= 1.0 - smoothstep(K - 0.12, K, fract(h.x * 7.31 + h.z * 3.17));
+      embers += plasma(0.85 - life * 0.5, h.z) * g * (1.0 - life) * 1.2 * H;
     }
   }
   fire += embers;
 
-  if (tRock < 1e8) {
-    col = fire + trans * rockCol;
-    alpha = 1.0;
+  vec3 c;
+  float al;
+  if (tR < 1e8) {
+    c = fire + trans * rockCol;
+    al = 1.0;
   } else {
-    col = fire;
-    alpha = 1.0 - trans;
+    c = fire;
+    al = 1.0 - trans;
   }
-  col *= uBody;
-  alpha *= uBody;
+  // over what is already there (the other rock)
+  col = c * B + col * (1.0 - al * B);
+  alpha = al * B + alpha * (1.0 - al * B);
+  tRock = min(tRock, tR);
+}
+
+void main() {
+  vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
+  vec3 rd = normalize(vec3((px.x - uRes.x * 0.5) / uF, -(px.y - uRes.y * 0.5) / uF, -1.0));
+  vec3 ro = vec3(0.0);
+
+  vec3 col = vec3(0.0);   // premultiplied HDR
+  float alpha = 0.0;
+  float tRock = 1e9;
+
+  // ---- the rock(s) ----
+  if (uBody2 > 0.0) rockPass(ro, rd, uPos2, uVel2, uRot2, uHeat2, uBody2, uKeep2, 4.3, col, alpha, tRock);
+  rockPass(ro, rd, uPos, uVel, uRot, uHeat, uBody, uKeep, 0.0, col, alpha, tRock);
 
   // ---- sparks that broke off and stay behind on the path, burning out ----
   for (int i = 0; i < SPARKS; i++) {
@@ -394,9 +414,9 @@ void main() {
     col += c * g * fade * flick * 1.4;
   }
 
-  // ---- impact on the triangle, and the second rock's ----
+  // ---- impact on the triangle (both rocks of a double impact at once) ----
   if (uImpact >= 0.0) col += impactFx(uImpact, uHit, px, 40.0, 0.0);
-  if (uImpact2 >= 0.0) col += impactFx(uImpact2, uHit2, px, 26.0, 5.7);
+  if (uImpact2 >= 0.0) col += 0.7 * impactFx(uImpact2, uHit2, px, 26.0, 5.7);
   outColor = vec4(col, alpha);
 }`;
 
@@ -405,13 +425,18 @@ precision highp float;
 in vec2 vUv;
 out vec4 o;
 uniform sampler2D uTex;
+uniform sampler2D uDebris; // full resolution, over the scene
 uniform vec2 uTexel;
+vec3 at(vec2 uv) {
+  vec4 d = texture(uDebris, uv);
+  return d.rgb + texture(uTex, uv).rgb * (1.0 - d.a);
+}
 void main() {
   vec3 c = vec3(0.0);
-  c += texture(uTex, vUv + uTexel * vec2(-1, -1)).rgb;
-  c += texture(uTex, vUv + uTexel * vec2(1, -1)).rgb;
-  c += texture(uTex, vUv + uTexel * vec2(-1, 1)).rgb;
-  c += texture(uTex, vUv + uTexel * vec2(1, 1)).rgb;
+  c += at(vUv + uTexel * vec2(-1, -1));
+  c += at(vUv + uTexel * vec2(1, -1));
+  c += at(vUv + uTexel * vec2(-1, 1));
+  c += at(vUv + uTexel * vec2(1, 1));
   c *= 0.25;
   float l = max(max(c.r, c.g), c.b);
   float k = max(l - 1.1, 0.0);
@@ -458,13 +483,16 @@ in vec2 vUv;
 out vec4 o;
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
+uniform sampler2D uDebris; // full resolution: the debris stays sharp
 uniform float uBloomK;
 uniform float uDark;
 vec3 aces(vec3 x) {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
 void main() {
-  vec4 s = texture(uScene, vUv);
+  vec4 sc = texture(uScene, vUv);
+  vec4 d = texture(uDebris, vUv);
+  vec4 s = vec4(d.rgb + sc.rgb * (1.0 - d.a), d.a + sc.a * (1.0 - d.a));
   vec3 b = texture(uBloom, vUv).rgb * uBloomK;
   vec3 c = aces(s.rgb * 0.95 + b);
   float glow = max(max(c.r, c.g), c.b);
@@ -629,9 +657,14 @@ function createRenderer(canvas) {
     );
     return { tex, fb, w, h };
   };
+  // W x H: the scene (rock, trail, flash), which may run at a lower
+  // resolution; OW x OH: the canvas and the debris, always at full one.
   let W = 0,
     H = 0,
+    OW = 0,
+    OH = 0,
     scene,
+    debris,
     mips = [];
   const pass = (prog, dst, src, texel) => {
     gl.bindFramebuffer(gl.FRAMEBUFFER, dst ? dst.fb : null);
@@ -646,14 +679,23 @@ function createRenderer(canvas) {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   };
   return {
-    resize(w, h) {
+    resize(w, h, ow = w, oh = h) {
       for (const old of [scene, ...mips]) {
         if (!old) continue;
         gl.deleteFramebuffer(old.fb);
         gl.deleteTexture(old.tex);
       }
-      W = canvas.width = w;
-      H = canvas.height = h;
+      W = w;
+      H = h;
+      if (ow !== OW || oh !== OH || !debris) {
+        if (debris) {
+          gl.deleteFramebuffer(debris.fb);
+          gl.deleteTexture(debris.tex);
+        }
+        OW = canvas.width = ow;
+        OH = canvas.height = oh;
+        debris = target(ow, oh);
+      }
       scene = target(w, h);
       mips = [];
       let mw = w >> 1,
@@ -665,7 +707,8 @@ function createRenderer(canvas) {
       }
     },
     // s: { f, time, pos[3], vel[3], rot[9], heat, dark, body, impact,
-    //      hit[2], impact2, hit2[2], px, c1, c3 }
+    //      hit[2], impact2, hit2[2], rock2 { pos, vel, rot, heat, body,
+    //      keep } (second rock, optional), px, c1, c3 }
     draw(s) {
       const sp = P.scene;
       gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fb);
@@ -684,6 +727,15 @@ function createRenderer(canvas) {
       gl.uniform2f(sp.u.uHit, s.hit[0], s.hit[1]);
       gl.uniform1f(sp.u.uImpact2, s.impact2 ?? -1);
       gl.uniform2f(sp.u.uHit2, ...(s.hit2 || [0, 0]));
+      const r2 = s.rock2;
+      gl.uniform1f(sp.u.uBody2, r2 ? r2.body : 0);
+      if (r2) {
+        gl.uniform3fv(sp.u.uPos2, r2.pos);
+        gl.uniform3fv(sp.u.uVel2, r2.vel);
+        gl.uniformMatrix3fv(sp.u.uRot2, false, r2.rot);
+        gl.uniform1f(sp.u.uHeat2, r2.heat);
+        gl.uniform1f(sp.u.uKeep2, r2.keep);
+      }
       gl.uniform1f(sp.u.uPx, s.px);
       gl.uniform3fv(sp.u.uC1, s.c1);
       gl.uniform3fv(sp.u.uC3, s.c3);
@@ -691,6 +743,11 @@ function createRenderer(canvas) {
       gl.uniform4fv(sp.u.uSpark, s.sparks.pos);
       gl.uniform4fv(sp.u.uSparkV, s.sparks.vel);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      // debris: in its own target at full resolution
+      gl.bindFramebuffer(gl.FRAMEBUFFER, debris.fb);
+      gl.viewport(0, 0, OW, OH);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
       if (s.debris && s.debris.count && dTex) {
         const dp = P.debris;
         gl.useProgram(dp.p);
@@ -713,7 +770,12 @@ function createRenderer(canvas) {
         gl.disable(gl.BLEND);
         gl.bindVertexArray(vao);
       }
-      // bloom: bright pass, down chain, up chain (additive)
+      // bloom: bright pass (scene and debris), down chain, up chain
+      // (additive)
+      gl.useProgram(P.bright.p);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, debris.tex);
+      gl.uniform1i(P.bright.u.uDebris, 1);
       pass(P.bright, mips[0], scene, [1 / W, 1 / H]);
       for (let i = 1; i < mips.length; i++)
         pass(P.down, mips[i], mips[i - 1], [
@@ -727,7 +789,7 @@ function createRenderer(canvas) {
       gl.disable(gl.BLEND);
       const fp = P.final;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.viewport(0, 0, W, H);
+      gl.viewport(0, 0, OW, OH);
       gl.useProgram(fp.p);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, scene.tex);
@@ -735,6 +797,9 @@ function createRenderer(canvas) {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, mips[0].tex);
       gl.uniform1i(fp.u.uBloom, 1);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, debris.tex);
+      gl.uniform1i(fp.u.uDebris, 2);
       gl.uniform1f(fp.u.uBloomK, 0.55);
       gl.uniform1f(fp.u.uDark, s.dark ? 1 : 0);
       gl.clearColor(0, 0, 0, 0);
@@ -913,9 +978,9 @@ const BREAK_TRI = 0.02; // after the impact: the triangle shatters
 const IMPACT_DEPTH = 38; // world units: the rock is ~30 px across when it hits
 const ERUPT = 4.6; // after the impact: the hole erupts, all comes back
 const REFORM = 1.8; // text and triangle are back
-// Double impact: a second rock leaves at the first impact and hits the
-// hole this long after it (only one rock is ever in the air).
-const FLIGHT2 = 0.9;
+// Double impact: a second rock leaves this much later from another side,
+// catches up and hits the triangle at the same moment as the first.
+const LATE2 = 0.55;
 const DEBRIS_FLOATS = 12; // per vertex: pos 2, uv 2, bary 3, shade 4, layer 1
 const LAYERS = 8; // slab thickness as stacked layers
 const FOCAL = 1400; // CSS px: perspective for the debris
@@ -1034,26 +1099,25 @@ function paintHero(wrapper, logo, origin, dpr, W, H, dark) {
       ctx.fillText(upper ? ch.toUpperCase() : ch, r.left - origin.left, y);
     }
   }
-  // The triangle, as transparent as it is on the page.
+  // The logo (triangle or a story symbol), as transparent as on the page.
   const shape = logo.querySelector(".liquid-logo-svg");
   if (shape) {
     const b = at(shape.getBoundingClientRect());
     const stop = (cls) =>
       getComputedStyle(shape.querySelector(cls)).stopColor || "#aaa";
-    const g = ctx.createLinearGradient(b.x, 0, b.x + b.w, 0);
-    g.addColorStop(0, stop(".liquid-logo-stop-1"));
-    g.addColorStop(1, stop(".liquid-logo-stop-0"));
     ctx.save();
     ctx.globalAlpha =
       parseFloat(getComputedStyle(logo).opacity) *
       parseFloat(getComputedStyle(logo.parentElement).opacity);
+    // its outline in CSS px (250 x 250, LiquidLogo.js)
+    const d = shape.querySelector("path")?.getAttribute("d");
+    ctx.translate(b.x, b.y);
+    ctx.scale(b.w / 250, b.h / 250);
+    const g = ctx.createLinearGradient(0, 0, 250, 0);
+    g.addColorStop(0, stop(".liquid-logo-stop-1"));
+    g.addColorStop(1, stop(".liquid-logo-stop-0"));
     ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.moveTo(b.x, b.y);
-    ctx.lineTo(b.x + b.w, b.y);
-    ctx.lineTo(b.x + b.w * 0.497, b.y + b.h);
-    ctx.closePath();
-    ctx.fill();
+    if (d) ctx.fill(new Path2D(d));
     ctx.restore();
   }
   return canvas;
@@ -1365,7 +1429,6 @@ export function launchAsteroid({
   onSupernova,
   onDone,
   impacts = 1,
-  onImpact2,
 }) {
   const hero = container.closest(".hero");
   const wrapper = hero?.querySelector(".hero-description-wrapper");
@@ -1383,7 +1446,7 @@ export function launchAsteroid({
   const box = container.getBoundingClientRect();
   const view = { w: box.width, h: box.height };
   // Flight and debris work in CSS px; only the renderer works in canvas px.
-  // Dynamic resolution: when frames come too slowly, the canvas renders
+  // Dynamic resolution: when frames come too slowly, the scene renders
   // with fewer pixels (scale), in steps, never back up.
   const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   const LEVELS = [1, 0.72, 0.5, 0.35];
@@ -1391,32 +1454,50 @@ export function launchAsteroid({
   let scale = 0;
   let W = 0;
   let H = 0;
+  // The canvas and the debris keep the full resolution (sharp edges); only
+  // the scene (rock, trail, flash) steps down.
+  const OW = Math.max(1, Math.round(view.w * dpr));
+  const OH = Math.max(1, Math.round(view.h * dpr));
   const setScale = (k) => {
     scale = k;
     W = Math.max(1, Math.round(view.w * k));
     H = Math.max(1, Math.round(view.h * k));
-    renderer.resize(W, H);
+    renderer.resize(W, H, OW, OH);
   };
   setScale(dpr);
   const slow = []; // recent frame times (ms)
   const fc = view.h / (2 * Math.tan((20 * Math.PI) / 180)); // focal, CSS px
   const [c1, c3] = colours;
   // Where it hits the triangle: near its centre, a little off each time.
-  const hitOff = { x: rnd(-45, 45), y: rnd(-35, 20) };
+  // (a double impact hits both halves: never close to the middle)
+  const side = Math.random() < 0.5 ? -1 : 1;
+  const hitOff = {
+    x: impacts > 1 ? side * rnd(42, 58) : rnd(-45, 45),
+    y: rnd(-35, 20),
+  };
   const hitAt = () => {
     const h = hole();
     return { x: h.x + hitOff.x, y: h.y + hitOff.y };
   };
   const path = randomPath(view.w, view.h, hitAt());
-  // The second rock (impacts: 2): it dives into the hole, a little off.
-  const off2 = { x: rnd(-14, 14), y: rnd(-14, 14) };
+  // The second rock (impacts: 2): faster, from another side, onto the
+  // other half of the triangle.
+  const off2 = { x: -side * rnd(42, 58), y: rnd(-30, 10) };
   const hit2At = () => {
     const h = hole();
     return { x: h.x + off2.x, y: h.y + off2.y };
   };
-  let second =
-    impacts > 1 ? { path: randomPath(view.w, view.h, hit2At()) } : null;
-  let impacted2 = false;
+  let second = null;
+  if (impacts > 1) {
+    for (let i = 0; i < 12; i++) {
+      second = randomPath(view.w, view.h, hit2At());
+      if (
+        Math.hypot(second.S.x - path.S.x, second.S.y - path.S.y) >
+        view.w * 0.6
+      )
+        break;
+    }
+  }
   const sparks = shedSparks(SPARKS);
   const sparkBuf = {
     pos: new Float32Array(SPARKS * 4).fill(-1),
@@ -1441,9 +1522,15 @@ export function launchAsteroid({
 
   const prepare = () => {
     const isDark = dark();
-    tex = { scale, W, H };
-    const picture = paintHero(wrapper, logo, box, scale, W, H, isDark);
-    const pixels = picture.getContext("2d").getImageData(0, 0, W, H).data;
+    // The picture of the hero the debris is cut from: one pixel per CSS px
+    // is enough (the sharp edges come from the debris geometry, drawn at
+    // full resolution) and keeps the impact frame light.
+    const pk = Math.min(dpr, 1);
+    const PW = Math.max(1, Math.round(view.w * pk));
+    const PH = Math.max(1, Math.round(view.h * pk));
+    tex = { scale: pk, W: PW, H: PH };
+    const picture = paintHero(wrapper, logo, box, pk, PW, PH, isDark);
+    const pixels = picture.getContext("2d").getImageData(0, 0, PW, PH).data;
     renderer.setDebrisTexture(picture);
     const wb = wrapper.getBoundingClientRect();
     const tb = logo.querySelector(".liquid-logo-svg").getBoundingClientRect();
@@ -1457,7 +1544,7 @@ export function launchAsteroid({
     const hit = { x: h.x + hitOff.x, y: h.y + hitOff.y };
     const text = rel(wb);
     shards = [
-      ...fracture(rel(tb), 60, hit, 30, pixels, W, scale, "tri"),
+      ...fracture(rel(tb), 60, hit, 30, pixels, PW, pk, "tri"),
       // the side facing the blast breaks finer
       ...fracture(
         text,
@@ -1468,8 +1555,8 @@ export function launchAsteroid({
         },
         260,
         pixels,
-        W,
-        scale,
+        PW,
+        pk,
         "text",
       ),
     ];
@@ -1494,31 +1581,39 @@ export function launchAsteroid({
   };
   const draw = (impact, debrisCount) => {
     const hp = hitAt();
-    // After the first impact the second rock (if any) is the one in flight.
-    const two = second && impact >= 0;
+    const fl = flight(t, view.w, view.h, hp, fc, FLIGHT, path);
+    // the second rock: its own clock, a shorter flight to the same moment
     const h2 = hit2At();
-    const fl = two
-      ? flight(impact, view.w, view.h, h2, fc, FLIGHT2, second.path)
-      : flight(t, view.w, view.h, hp, fc, FLIGHT, path);
-    const rock = two ? second.path : path;
+    const t2 = t - LATE2;
+    const fl2 = second
+      ? flight(Math.max(0, t2), view.w, view.h, h2, fc, FLIGHT - LATE2, second)
+      : null;
     renderer.draw({
       f: fc * scale,
       time: t,
       pos: fl.pos,
       vel: fl.vel,
-      rot: axisAngle(rock.axis, t * rock.spin),
+      rot: axisAngle(path.axis, t * path.spin),
       heat: fl.heat,
       dark: dark(),
       body: fl.u < 1 ? 1 : 0,
       impact,
       hit: [hp.x * scale, hp.y * scale],
-      impact2: two && impact >= FLIGHT2 ? impact - FLIGHT2 : -1,
+      rock2: fl2 && {
+        pos: fl2.pos,
+        vel: fl2.vel,
+        rot: axisAngle(second.axis, t * second.spin),
+        heat: fl2.heat,
+        body: t2 > 0 && fl2.u < 1 ? 1 : 0,
+        keep: emberKeep((Math.max(0, t2) / (FLIGHT - LATE2)) * FLIGHT),
+      },
+      impact2: second ? impact : -1,
       hit2: [h2.x * scale, h2.y * scale],
       px: scale,
       c1,
       c3,
       debris: { data: geometry, count: debrisCount },
-      keep: emberKeep(two ? (impact / FLIGHT2) * FLIGHT : t),
+      keep: emberKeep(t),
       sparks: sparkFrame(
         sparks,
         t,
@@ -1560,6 +1655,8 @@ export function launchAsteroid({
         return;
       }
       if (level) setScale(dpr * LEVELS[level]);
+      // On a slow GPU (two steps down already) the second rock stays away.
+      if (level >= 2) second = null;
       draw(-1, 0);
       canvas.style.visibility = "";
       started = true;
@@ -1606,18 +1703,9 @@ export function launchAsteroid({
     }
     if (!impacted && since >= 0) {
       impacted = true;
-      // On a slow GPU (two steps down already) the second rock stays away.
-      if (level >= 2) second = null;
       prepare();
       onImpact();
       stopUntil = performance.now() + 90;
-      slow.length = 0;
-      skipFrame = true;
-    }
-    if (second && impacted && !impacted2 && since >= FLIGHT2) {
-      impacted2 = true;
-      onImpact2?.();
-      stopUntil = performance.now() + 70;
       slow.length = 0;
       skipFrame = true;
     }

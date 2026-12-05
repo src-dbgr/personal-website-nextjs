@@ -104,18 +104,14 @@ const HeroBlackHole = ({ onRebuild, impacts = 1 }) => {
     // swallows the debris (fed: 0..1, from asteroid.js) down to a small
     // point; it comes back with the supernova.
     let impactAt = null;
-    let impact2At = null; // the second rock of a double impact
     let fed = 0;
     let shown = 0;
     let twist = 0; // extra turn of the vortex (rad), spins up as it closes
     let twistAt = 0;
     const swell = (t) => {
       if (impactAt === null) return 1;
-      const kick = (at) =>
-        at === null
-          ? 0
-          : 0.12 * Math.sin(Math.min(Math.max(0, t - at) / 0.18, 1) * Math.PI);
-      const jolt = kick(impactAt) + kick(impact2At);
+      const k = Math.max(0, t - impactAt);
+      const jolt = 0.12 * Math.sin(Math.min(k / 0.18, 1) * Math.PI);
       shown += (fed - shown) * 0.12;
       twist += Math.min(0.1, Math.max(0, t - twistAt)) * (0.5 + 7 * shown);
       twistAt = t;
@@ -226,10 +222,6 @@ const HeroBlackHole = ({ onRebuild, impacts = 1 }) => {
               loop();
             },
             impacts: impactsRef.current,
-            onImpact2: () => {
-              impact2At = now();
-              shake();
-            },
             onFeed: (share) => {
               fed = share;
             },
@@ -238,7 +230,6 @@ const HeroBlackHole = ({ onRebuild, impacts = 1 }) => {
               // is still hidden.
               rebuildRef.current?.();
               impactAt = null;
-              impact2At = null;
               fed = 0;
               shown = 0;
               twist = 0;

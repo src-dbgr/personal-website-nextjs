@@ -266,12 +266,20 @@ function compile(gl, type, src) {
 }
 
 // Separable box blur, three passes ~ gaussian. In place on a Float32Array.
-function blur(src, w, h, radius) {
+// Runs a step generator to its end at once.
+function drain(steps) {
+  let r = steps.next();
+  while (!r.done) r = steps.next();
+}
+// The blur in steps: it yields after every line, so a long mask build can
+// be spread over frames (useLiquidMetal.js).
+function* blurSteps(src, w, h, radius) {
   const tmp = new Float32Array(src.length);
-  const pass = (from, to, len, count, stride, step) => {
+  function* pass(from, to, len, count, stride, step) {
     const r = Math.max(1, Math.round(radius));
     const norm = 1 / (2 * r + 1);
     for (let line = 0; line < count; line++) {
+      yield;
       const base = line * stride;
       let sum = 0;
       for (let i = -r; i <= r; i++) {
@@ -284,10 +292,10 @@ function blur(src, w, h, radius) {
         sum += from[base + add * step] - from[base + sub * step];
       }
     }
-  };
+  }
   for (let k = 0; k < 3; k++) {
-    pass(src, tmp, w, h, w, 1);
-    pass(tmp, src, h, w, 1, w);
+    yield* pass(src, tmp, w, h, w, 1);
+    yield* pass(tmp, src, h, w, 1, w);
   }
 }
 
@@ -382,11 +390,10 @@ export function createLiquidMetal(canvas, { d, box, tuning }) {
   ];
 
   // (Re)builds the glyph mask for a canvas of w x h device pixels. `holes`
-  // (optional) draws shapes in units that are cut out of the metal.
-  function resize(w, h, stroke, holes) {
-    canvas.width = w;
-    canvas.height = h;
-    gl.viewport(0, 0, w, h);
+  // (optional) draws shapes in units that are cut out of the metal. In
+  // steps (a generator, see blurSteps); the canvas only takes the new size
+  // with the finished mask, so it never shows a half-built one.
+  function* resizeSteps(w, h, stroke, holes) {
     const scale = w / sizeX;
     const c2 = document.createElement("canvas");
     c2.width = w;
@@ -409,6 +416,7 @@ export function createLiquidMetal(canvas, { d, box, tuning }) {
       ctx.stroke(path);
     }
     const sharp = ctx.getImageData(0, 0, w, h).data;
+    yield;
     let cut = null;
     if (holes) {
       ctx.save();
@@ -422,14 +430,14 @@ export function createLiquidMetal(canvas, { d, box, tuning }) {
     const soft = new Float32Array(w * h);
     for (let i = 0; i < w * h; i++) soft[i] = sharp[i * 4 + 3] / 255;
     const rim = soft.slice();
-    blur(soft, w, h, (response.bevel * scale) / 1.7);
-    blur(rim, w, h, (RIM * scale) / 1.9);
+    yield* blurSteps(soft, w, h, (response.bevel * scale) / 1.7);
+    yield* blurSteps(rim, w, h, (RIM * scale) / 1.9);
     if (cut) {
       // Holes get only a narrow, crisp chamfer (like a punched edge), not
       // the wide bevel, so no soft halo forms around the letters.
       const edge = new Float32Array(w * h);
       for (let i = 0; i < w * h; i++) edge[i] = cut[i * 4 + 3] / 255;
-      blur(edge, w, h, (HOLE_EDGE * scale) / 1.7);
+      yield* blurSteps(edge, w, h, (HOLE_EDGE * scale) / 1.7);
       for (let i = 0; i < w * h; i++) {
         soft[i] *= 1 - Math.min(1, edge[i] * 1.6);
       }
@@ -441,6 +449,10 @@ export function createLiquidMetal(canvas, { d, box, tuning }) {
       pixels[i * 4 + 2] = rim[i] * 255;
       pixels[i * 4 + 3] = cut ? 255 - cut[i * 4 + 3] : 255;
     }
+    yield;
+    canvas.width = w;
+    canvas.height = h;
+    gl.viewport(0, 0, w, h);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.texImage2D(
       gl.TEXTURE_2D,
@@ -493,7 +505,8 @@ export function createLiquidMetal(canvas, { d, box, tuning }) {
   }
 
   return {
-    resize,
+    resize: (w, h, stroke, holes) => drain(resizeSteps(w, h, stroke, holes)),
+    resizeSteps,
     draw,
     setPalette,
     hit,

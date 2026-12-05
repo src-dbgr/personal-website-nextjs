@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { createLiquidMetal, LIQUID_FRAME_IDLE_MS } from "./liquidMetal";
 
 const MAX_DPR = 2;
+const BUILD_SLICE_MS = 4; // mask build per frame (CPU)
 
 /**
  * Runs the liquid-metal renderer (liquidMetal.js) on a canvas laid over a
@@ -77,6 +78,26 @@ export default function useLiquidMetal(
     const root = rootRef.current;
     const canvas = canvasRef.current;
     if (!d || !root || !canvas) return undefined;
+    // Set up when the browser has a moment, not in the frame that mounts
+    // the shape (the hero story swaps shapes right at the supernova); the
+    // SVG fallback shows meanwhile.
+    let cancelled = false;
+    let teardown = null;
+    const init = () => {
+      if (!cancelled) teardown = setup(root, canvas);
+    };
+    const idle = window.requestIdleCallback
+      ? window.requestIdleCallback(init, { timeout: 400 })
+      : setTimeout(init, 0);
+    return () => {
+      cancelled = true;
+      if (window.cancelIdleCallback) window.cancelIdleCallback(idle);
+      else clearTimeout(idle);
+      teardown?.();
+    };
+  }, [rootRef, canvasRef, strokeRef, d, x, y, w, h, tuning, cutRef]);
+
+  function setup(root, canvas) {
     let metal = null;
     try {
       metal = createLiquidMetal(canvas, {
@@ -87,7 +108,7 @@ export default function useLiquidMetal(
     } catch {
       metal = null;
     }
-    if (!metal) return undefined;
+    if (!metal) return null;
 
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const isDark = () => document.body.classList.contains("dark-theme");
@@ -98,6 +119,7 @@ export default function useLiquidMetal(
     let lost = false;
     let busyUntil = 0; // click wobble running: render every frame
     let resizeTimer = 0;
+    let building = 0; // frame of the mask build in progress
 
     const now = () => (performance.now() - start) / 1000;
     const readPalette = () => {
@@ -108,8 +130,9 @@ export default function useLiquidMetal(
         ),
       );
     };
+    let ready = false; // the first mask is built
     const render = (t) => {
-      if (lost) return;
+      if (lost || !ready) return;
       metal.draw(t, isDark());
       // Only once: adding it every frame rewrites the class attribute, which
       // restarts CSS animations on the root (the story ping, globals.css).
@@ -127,18 +150,34 @@ export default function useLiquidMetal(
         ? parseFloat(getComputedStyle(strokeRef.current).strokeWidth) || 0
         : 0;
       const label = cutRef?.current;
-      metal.resize(
+      // The mask is built in slices of ~4 ms per frame (it blurs on the
+      // CPU), so it never stalls an animation that runs meanwhile.
+      const steps = metal.resizeSteps(
         Math.round(rect.width * dpr),
         Math.round(rect.height * dpr),
         stroke,
         label ? textHoles(label, root, w / root.offsetWidth) : null,
       );
-      readPalette();
-      render(still ? 0 : now());
+      cancelAnimationFrame(building);
+      const slice = () => {
+        building = 0;
+        const end = performance.now() + BUILD_SLICE_MS;
+        let r = steps.next();
+        while (!r.done && performance.now() < end) r = steps.next();
+        if (!r.done) {
+          building = requestAnimationFrame(slice);
+          return;
+        }
+        ready = true;
+        readPalette();
+        render(still ? 0 : now());
+        loop();
+      };
+      slice();
     };
 
     // The mask is rebuilt (blurred on the CPU) only once the size settles;
-    // meanwhile the canvas just stretches. The first build runs at once.
+    // meanwhile the canvas just stretches. The first build starts at once.
     let built = false;
     const resize = () => {
       if (!built) {
@@ -150,7 +189,7 @@ export default function useLiquidMetal(
       resizeTimer = setTimeout(rebuild, 150);
     };
 
-    const tick = (ms) => {
+    function tick(ms) {
       frame = 0;
       if (!visible || still || lost) return;
       if (now() < busyUntil || ms - last >= LIQUID_FRAME_IDLE_MS) {
@@ -158,11 +197,11 @@ export default function useLiquidMetal(
         render(now());
       }
       frame = requestAnimationFrame(tick);
-    };
-    const loop = () => {
-      if (!frame && visible && !still && !lost)
+    }
+    function loop() {
+      if (!frame && visible && !still && !lost && ready)
         frame = requestAnimationFrame(tick);
-    };
+    }
 
     const observer = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
@@ -225,9 +264,10 @@ export default function useLiquidMetal(
       canvas.removeEventListener("webglcontextlost", onLost);
       root.removeEventListener(hitEvent, hitHandler);
       clearTimeout(resizeTimer);
+      cancelAnimationFrame(building);
       if (frame) cancelAnimationFrame(frame);
       root.classList.remove("liquid-gl");
       metal.dispose();
     };
-  }, [rootRef, canvasRef, strokeRef, d, x, y, w, h, tuning, cutRef]);
+  }
 }

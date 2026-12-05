@@ -11,7 +11,8 @@ import LiquidLogo from "./LiquidLogo";
 // every rebuild out of the supernova shows the next one. Each chapter reads
 // as one sentence: the small line leads into the liquid word, then "I BUILD
 // IT ...". After the last chapter it starts over with LOOP (SAMUEL again),
-// then goes on with chapter 2. The server renders chapter 1.
+// then goes on with chapter 2. The server renders chapter 1. From chapter 2
+// the triangle comes back in another shape (heroSymbols.js).
 const SAMUEL = (
   <>
     <span>S</span>
@@ -37,6 +38,7 @@ const CHAPTERS = [
   {
     intro: "WELL, THAT WAS DRAMATIC. AND YET I'M",
     word: "stillhere",
+    symbol: "bands",
     label: "STILL HERE",
     tail: "AGAIN",
     lines: [
@@ -48,6 +50,7 @@ const CHAPTERS = [
   {
     intro: "ONCE IS COINCIDENCE. TWICE IS A",
     word: "pattern",
+    symbol: "echo",
     label: "PATTERN",
     tail: "SAFER",
     lines: [
@@ -59,6 +62,7 @@ const CHAPTERS = [
   {
     intro: "STEPPING BACK A FEW LIGHT-YEARS FOR THE",
     word: "bigpicture",
+    symbol: "facets",
     label: "BIG PICTURE",
     tail: "BY DESIGN",
     long: true,
@@ -71,6 +75,7 @@ const CHAPTERS = [
   {
     intro: "YOU DON'T GIVE UP. NEITHER DO",
     word: "we",
+    symbol: "trio",
     label: "WE",
     tail: "WITH A TEAM",
     long: true,
@@ -106,12 +111,8 @@ const Hero = () => {
   }, []);
 
   // Story hint (globals.css): from chapter 2 the bar shows the progress; on
-  // the first pass the triangle also pings now and then (the animation name
-  // alternates so it restarts with every chapter).
-  const hint =
-    inStory && firstPass
-      ? ` story-hint story-hint-${step % 2 ? "a" : "b"}`
-      : "";
+  // the first pass the triangle also pings now and then.
+  const hint = inStory && firstPass ? " story-hint" : "";
 
   return (
     <header className="hero">
@@ -156,7 +157,9 @@ const Hero = () => {
             </div>
           </article>
           <div className={`hero-img${hint}`}>
-            <LiquidLogo />
+            {/* a new symbol needs a new canvas (a lost WebGL context
+                cannot be reused) */}
+            <LiquidLogo key={chapter.symbol} symbol={chapter.symbol} />
           </div>
         </div>
       </div>

@@ -1,6 +1,7 @@
 import React, { useRef } from "react";
 import { PAD } from "./liquidMetal";
 import useLiquidMetal from "./useLiquidMetal";
+import { SYMBOLS } from "./heroSymbols";
 
 /**
  * The hero's logo triangle in liquid metal, matching SAMUEL and IT. The SVG
@@ -13,15 +14,16 @@ import useLiquidMetal from "./useLiquidMetal";
 
 const SIZE = 250; // CSS px
 const UNITS = 1000;
-const TRIANGLE = "M0 0L497.2 1000L1000 0Z";
 const BOX = { x: 0, y: 0, w: UNITS, h: UNITS };
 // Decorative, not text: only a light rim in the light theme.
 const TUNING = { rim: 0.5 };
 
-const LiquidLogo = () => {
+// `symbol`: the triangle, or another shape of the hero story (heroSymbols.js).
+const LiquidLogo = ({ symbol = "triangle" }) => {
+  const shape = SYMBOLS[symbol] || SYMBOLS.triangle;
   const rootRef = useRef(null);
   const canvasRef = useRef(null);
-  useLiquidMetal(rootRef, canvasRef, null, TRIANGLE, BOX, TUNING);
+  useLiquidMetal(rootRef, canvasRef, null, shape.units, BOX, TUNING);
 
   const pad = (PAD * SIZE) / UNITS;
   return (
@@ -54,11 +56,7 @@ const LiquidLogo = () => {
             <stop className="liquid-logo-stop-1" offset={1} />
           </linearGradient>
         </defs>
-        <path
-          data-name="triangle nav"
-          d="m0 0 124.3 250L250 0Z"
-          fill="url(#rad_grad_a)"
-        />
+        <path data-name="triangle nav" d={shape.px} fill="url(#rad_grad_a)" />
       </svg>
       <canvas
         ref={canvasRef}
