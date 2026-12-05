@@ -12,19 +12,22 @@ import { createBlackHole, INTRO } from "./blackHole";
  * loaded when the triangle is hovered or clicked): on impact the hole
  * closes step by step while it swallows the hero's debris, then erupts
  * with its supernova intro again and the triangle springs out of it.
- * `onRebuild` is called at that moment (the hero's next chapter).
+ * `onRebuild` is called at that moment (the hero's next chapter);
+ * `impacts` (1 or 2): how many rocks the next click sends.
  */
 
 const RES = 0.5; // canvas pixels per CSS px
 const FRAME_MS = 32;
 
-const HeroBlackHole = ({ onRebuild }) => {
+const HeroBlackHole = ({ onRebuild, impacts = 1 }) => {
   const canvasRef = useRef(null);
-  // The latest callback (the effect below runs once).
+  // The latest props (the effect below runs once).
   const rebuildRef = useRef(onRebuild);
+  const impactsRef = useRef(impacts);
   useEffect(() => {
     rebuildRef.current = onRebuild;
-  }, [onRebuild]);
+    impactsRef.current = impacts;
+  }, [onRebuild, impacts]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -101,14 +104,18 @@ const HeroBlackHole = ({ onRebuild }) => {
     // swallows the debris (fed: 0..1, from asteroid.js) down to a small
     // point; it comes back with the supernova.
     let impactAt = null;
+    let impact2At = null; // the second rock of a double impact
     let fed = 0;
     let shown = 0;
     let twist = 0; // extra turn of the vortex (rad), spins up as it closes
     let twistAt = 0;
     const swell = (t) => {
       if (impactAt === null) return 1;
-      const k = Math.max(0, t - impactAt);
-      const jolt = 0.12 * Math.sin(Math.min(k / 0.18, 1) * Math.PI);
+      const kick = (at) =>
+        at === null
+          ? 0
+          : 0.12 * Math.sin(Math.min(Math.max(0, t - at) / 0.18, 1) * Math.PI);
+      const jolt = kick(impactAt) + kick(impact2At);
       shown += (fed - shown) * 0.12;
       twist += Math.min(0.1, Math.max(0, t - twistAt)) * (0.5 + 7 * shown);
       twistAt = t;
@@ -218,6 +225,11 @@ const HeroBlackHole = ({ onRebuild }) => {
               shake();
               loop();
             },
+            impacts: impactsRef.current,
+            onImpact2: () => {
+              impact2At = now();
+              shake();
+            },
             onFeed: (share) => {
               fed = share;
             },
@@ -226,6 +238,7 @@ const HeroBlackHole = ({ onRebuild }) => {
               // is still hidden.
               rebuildRef.current?.();
               impactAt = null;
+              impact2At = null;
               fed = 0;
               shown = 0;
               twist = 0;

@@ -99,6 +99,8 @@ uniform float uDark;
 uniform float uBody;    // 0..1 rock, plasma and embers
 uniform float uImpact;  // seconds since the impact, < 0 before
 uniform vec2 uHit;      // point of impact, pixels (y down)
+uniform float uImpact2; // the second rock (double impact), < 0: none yet
+uniform vec2 uHit2;
 uniform float uPx;      // pixels per CSS px
 // sparks shed along the path: xyz world, w = age / life (0..1, else off)
 uniform float uKeep;    // share of the trail embers still there (1 .. few)
@@ -149,6 +151,42 @@ vec2 sphere(vec3 ro, vec3 rd, vec3 c, float r) {
   if (h < 0.0) return vec2(-1.0);
   h = sqrt(h);
   return vec2(-b - h, -b + h);
+}
+
+// ---- impact (CSS px): flash, shock ring and a burst of sparks ----
+vec3 impactFx(float t, vec2 hit, vec2 px, float count, float seed) {
+  vec2 d = (px - hit) / uPx;
+  float r = length(d);
+  float fl = smoothstep(0.0, 0.03, t) * exp(-t * 2.8);
+  float core = exp(-r * r / pow(25.0 + 220.0 * t, 2.0)) * fl * 7.0;
+  float glow = exp(-r / (60.0 + 260.0 * t)) * fl * 1.2;
+  float streak = exp(-abs(d.y) / (2.0 + 5.0 * t)) * exp(-abs(d.x) / (180.0 + 500.0 * t)) * fl * 2.5;
+  vec3 hot = vec3(1.0, 0.97, 0.94);
+  vec3 tint = mix(uC1, uC3, 0.5 + 0.5 * sin(atan(d.y, d.x) * 2.0 + t * 2.0));
+  vec3 e = hot * core + tint * glow * 1.3 + mix(hot, tint, 0.5) * streak;
+  // the whole screen flashes for a moment
+  e += mix(hot, tint, 0.3) * 0.45 * smoothstep(0.0, 0.02, t) * exp(-t * 9.0);
+  // shock ring
+  float R = ${SHOCK_R.toFixed(1)} * (1.0 - exp(-t * ${SHOCK_V.toFixed(2)}));
+  float ring = exp(-pow((r - R) / (6.0 + 26.0 * t), 2.0)) * exp(-t * 1.6);
+  e += mix(hot, tint, 0.75) * ring * 2.4;
+  // burst of sparks
+  if (t < 2.0) {
+    for (int i = 0; i < 40; i++) {
+      if (float(i) >= count) break;
+      vec3 h = hash33(vec3(float(i), 9.1 + seed, 2.3));
+      float a = h.x * 6.2832;
+      vec2 dir = vec2(cos(a), sin(a));
+      float head = (250.0 + 650.0 * h.y) * t * (1.0 - 0.3 * t);
+      float len = 18.0 + 40.0 * h.z;
+      float along = dot(d, dir);
+      float across = abs(dot(d, vec2(-dir.y, dir.x)));
+      float seg = smoothstep(head - len, head, along) * (1.0 - smoothstep(head, head + 2.0, along));
+      float sp = seg * exp(-across * across / 1.6) * exp(-t * (1.6 + h.z));
+      e += plasma(0.9 - 0.4 * h.z, h.y) * sp * 1.4;
+    }
+  }
+  return e;
 }
 
 void main() {
@@ -356,41 +394,9 @@ void main() {
     col += c * g * fade * flick * 1.4;
   }
 
-  // ---- impact on the triangle (CSS px) ----
-  if (uImpact >= 0.0) {
-    float t = uImpact;
-    vec2 d = (px - uHit) / uPx;
-    float r = length(d);
-    float fl = smoothstep(0.0, 0.03, t) * exp(-t * 2.8);
-    float core = exp(-r * r / pow(25.0 + 220.0 * t, 2.0)) * fl * 7.0;
-    float glow = exp(-r / (60.0 + 260.0 * t)) * fl * 1.2;
-    float streak = exp(-abs(d.y) / (2.0 + 5.0 * t)) * exp(-abs(d.x) / (180.0 + 500.0 * t)) * fl * 2.5;
-    vec3 hot = vec3(1.0, 0.97, 0.94);
-    vec3 tint = mix(uC1, uC3, 0.5 + 0.5 * sin(atan(d.y, d.x) * 2.0 + t * 2.0));
-    vec3 e = hot * core + tint * glow * 1.3 + mix(hot, tint, 0.5) * streak;
-    // the whole screen flashes for a moment
-    e += mix(hot, tint, 0.3) * 0.45 * smoothstep(0.0, 0.02, t) * exp(-t * 9.0);
-    // shock ring
-    float R = ${SHOCK_R.toFixed(1)} * (1.0 - exp(-t * ${SHOCK_V.toFixed(2)}));
-    float ring = exp(-pow((r - R) / (6.0 + 26.0 * t), 2.0)) * exp(-t * 1.6);
-    e += mix(hot, tint, 0.75) * ring * 2.4;
-    // burst of sparks
-    if (t < 2.0) {
-      for (int i = 0; i < 40; i++) {
-        vec3 h = hash33(vec3(float(i), 9.1, 2.3));
-        float a = h.x * 6.2832;
-        vec2 dir = vec2(cos(a), sin(a));
-        float head = (250.0 + 650.0 * h.y) * t * (1.0 - 0.3 * t);
-        float len = 18.0 + 40.0 * h.z;
-        float along = dot(d, dir);
-        float across = abs(dot(d, vec2(-dir.y, dir.x)));
-        float seg = smoothstep(head - len, head, along) * (1.0 - smoothstep(head, head + 2.0, along));
-        float sp = seg * exp(-across * across / 1.6) * exp(-t * (1.6 + h.z));
-        e += plasma(0.9 - 0.4 * h.z, h.y) * sp * 1.4;
-      }
-    }
-    col += e;
-  }
+  // ---- impact on the triangle, and the second rock's ----
+  if (uImpact >= 0.0) col += impactFx(uImpact, uHit, px, 40.0, 0.0);
+  if (uImpact2 >= 0.0) col += impactFx(uImpact2, uHit2, px, 26.0, 5.7);
   outColor = vec4(col, alpha);
 }`;
 
@@ -659,7 +665,7 @@ function createRenderer(canvas) {
       }
     },
     // s: { f, time, pos[3], vel[3], rot[9], heat, dark, body, impact,
-    //      hit[2], px, c1, c3 }
+    //      hit[2], impact2, hit2[2], px, c1, c3 }
     draw(s) {
       const sp = P.scene;
       gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fb);
@@ -676,6 +682,8 @@ function createRenderer(canvas) {
       gl.uniform1f(sp.u.uBody, s.body);
       gl.uniform1f(sp.u.uImpact, s.impact);
       gl.uniform2f(sp.u.uHit, s.hit[0], s.hit[1]);
+      gl.uniform1f(sp.u.uImpact2, s.impact2 ?? -1);
+      gl.uniform2f(sp.u.uHit2, ...(s.hit2 || [0, 0]));
       gl.uniform1f(sp.u.uPx, s.px);
       gl.uniform3fv(sp.u.uC1, s.c1);
       gl.uniform3fv(sp.u.uC3, s.c3);
@@ -905,6 +913,9 @@ const BREAK_TRI = 0.02; // after the impact: the triangle shatters
 const IMPACT_DEPTH = 38; // world units: the rock is ~30 px across when it hits
 const ERUPT = 4.6; // after the impact: the hole erupts, all comes back
 const REFORM = 1.8; // text and triangle are back
+// Double impact: a second rock leaves at the first impact and hits the
+// hole this long after it (only one rock is ever in the air).
+const FLIGHT2 = 0.9;
 const DEBRIS_FLOATS = 12; // per vertex: pos 2, uv 2, bary 3, shade 4, layer 1
 const LAYERS = 8; // slab thickness as stacked layers
 const FOCAL = 1400; // CSS px: perspective for the debris
@@ -1353,6 +1364,8 @@ export function launchAsteroid({
   onFeed,
   onSupernova,
   onDone,
+  impacts = 1,
+  onImpact2,
 }) {
   const hero = container.closest(".hero");
   const wrapper = hero?.querySelector(".hero-description-wrapper");
@@ -1395,6 +1408,15 @@ export function launchAsteroid({
     return { x: h.x + hitOff.x, y: h.y + hitOff.y };
   };
   const path = randomPath(view.w, view.h, hitAt());
+  // The second rock (impacts: 2): it dives into the hole, a little off.
+  const off2 = { x: rnd(-14, 14), y: rnd(-14, 14) };
+  const hit2At = () => {
+    const h = hole();
+    return { x: h.x + off2.x, y: h.y + off2.y };
+  };
+  let second =
+    impacts > 1 ? { path: randomPath(view.w, view.h, hit2At()) } : null;
+  let impacted2 = false;
   const sparks = shedSparks(SPARKS);
   const sparkBuf = {
     pos: new Float32Array(SPARKS * 4).fill(-1),
@@ -1472,23 +1494,31 @@ export function launchAsteroid({
   };
   const draw = (impact, debrisCount) => {
     const hp = hitAt();
-    const fl = flight(t, view.w, view.h, hp, fc, FLIGHT, path);
+    // After the first impact the second rock (if any) is the one in flight.
+    const two = second && impact >= 0;
+    const h2 = hit2At();
+    const fl = two
+      ? flight(impact, view.w, view.h, h2, fc, FLIGHT2, second.path)
+      : flight(t, view.w, view.h, hp, fc, FLIGHT, path);
+    const rock = two ? second.path : path;
     renderer.draw({
       f: fc * scale,
       time: t,
       pos: fl.pos,
       vel: fl.vel,
-      rot: axisAngle(path.axis, t * path.spin),
+      rot: axisAngle(rock.axis, t * rock.spin),
       heat: fl.heat,
       dark: dark(),
       body: fl.u < 1 ? 1 : 0,
       impact,
       hit: [hp.x * scale, hp.y * scale],
+      impact2: two && impact >= FLIGHT2 ? impact - FLIGHT2 : -1,
+      hit2: [h2.x * scale, h2.y * scale],
       px: scale,
       c1,
       c3,
       debris: { data: geometry, count: debrisCount },
-      keep: emberKeep(t),
+      keep: emberKeep(two ? (impact / FLIGHT2) * FLIGHT : t),
       sparks: sparkFrame(
         sparks,
         t,
@@ -1576,9 +1606,18 @@ export function launchAsteroid({
     }
     if (!impacted && since >= 0) {
       impacted = true;
+      // On a slow GPU (two steps down already) the second rock stays away.
+      if (level >= 2) second = null;
       prepare();
       onImpact();
       stopUntil = performance.now() + 90;
+      slow.length = 0;
+      skipFrame = true;
+    }
+    if (second && impacted && !impacted2 && since >= FLIGHT2) {
+      impacted2 = true;
+      onImpact2?.();
+      stopUntil = performance.now() + 70;
       slow.length = 0;
       skipFrame = true;
     }

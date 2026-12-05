@@ -116,7 +116,9 @@ const Hero = () => {
   return (
     <header className="hero">
       <div className="fixed-position">
-        <HeroBlackHole onRebuild={nextChapter} />
+        {/* Leaving chapter 2 (STILL HERE) the next click sends two rocks:
+            twice is a pattern. */}
+        <HeroBlackHole onRebuild={nextChapter} impacts={step === 1 ? 2 : 1} />
         <div className="section-center hero-center">
           <article className="hero-info">
             <div className="hero-description-wrapper">
