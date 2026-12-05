@@ -111,7 +111,10 @@ export default function useLiquidMetal(
     const render = (t) => {
       if (lost) return;
       metal.draw(t, isDark());
-      root.classList.add("liquid-gl");
+      // Only once: adding it every frame rewrites the class attribute, which
+      // restarts CSS animations on the root (the story ping, globals.css).
+      if (!root.classList.contains("liquid-gl"))
+        root.classList.add("liquid-gl");
     };
 
     const rebuild = () => {

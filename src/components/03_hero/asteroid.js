@@ -936,11 +936,14 @@ function paintHero(wrapper, logo, origin, dpr, W, H, dark) {
     .getPropertyValue("--clr-background-major")
     .trim();
 
-  // Underline bar.
-  wrapper.querySelectorAll(".underline").forEach((el) => {
+  // Underline bar (or its progress segments, Hero.js).
+  wrapper.querySelectorAll(".underline, .underline > span").forEach((el) => {
     const b = at(el.getBoundingClientRect());
-    ctx.fillStyle = getComputedStyle(el).backgroundColor;
+    const st = getComputedStyle(el);
+    ctx.globalAlpha = parseFloat(st.opacity) || 0;
+    ctx.fillStyle = st.backgroundColor;
     ctx.fillRect(b.x, b.y, b.w, b.h);
+    ctx.globalAlpha = 1;
   });
   // Button: a chrome pill.
   wrapper.querySelectorAll(".liquid-btn").forEach((el) => {

@@ -12,13 +12,19 @@ import { createBlackHole, INTRO } from "./blackHole";
  * loaded when the triangle is hovered or clicked): on impact the hole
  * closes step by step while it swallows the hero's debris, then erupts
  * with its supernova intro again and the triangle springs out of it.
+ * `onRebuild` is called at that moment (the hero's next chapter).
  */
 
 const RES = 0.5; // canvas pixels per CSS px
 const FRAME_MS = 32;
 
-const HeroBlackHole = () => {
+const HeroBlackHole = ({ onRebuild }) => {
   const canvasRef = useRef(null);
+  // The latest callback (the effect below runs once).
+  const rebuildRef = useRef(onRebuild);
+  useEffect(() => {
+    rebuildRef.current = onRebuild;
+  }, [onRebuild]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -216,6 +222,9 @@ const HeroBlackHole = () => {
               fed = share;
             },
             onSupernova: () => {
+              // The hero shows its next chapter (Hero.js) while the text
+              // is still hidden.
+              rebuildRef.current?.();
               impactAt = null;
               fed = 0;
               shown = 0;

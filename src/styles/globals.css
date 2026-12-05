@@ -1953,6 +1953,116 @@ body:not(.dark-theme) .pulse-bubble {
   }
 }
 
+/* Hero story (Hero.js): one chapter per asteroid. Each chapter's liquid
+   word has its own shimmer, always from the logo palette (green, blue-grey,
+   purple); WE (the last one) and SAMUEL keep the logo's mix. */
+.liquid-word.liquid-word-stillhere {
+  --liquid-c1: 0.05 0.8 0.45;
+  --liquid-c2: 0.2 0.7 0.6;
+  --liquid-c3: 0.45 0.52 0.66;
+}
+.liquid-word.liquid-word-pattern {
+  --liquid-c1: 0.8 0.35 0.72;
+  --liquid-c2: 0.45 0.52 0.66;
+  --liquid-c3: 0.62 0.3 0.8;
+}
+.liquid-word.liquid-word-bigpicture {
+  --liquid-c1: 0.45 0.52 0.66;
+  --liquid-c2: 0.6 0.68 0.8;
+  --liquid-c3: 0.3 0.62 0.6;
+}
+/* From chapter 2 the bar above the small line shows the progress: it splits
+   into one segment per chapter once the text is back, the seen ones full. */
+.hero .hero-progress {
+  display: flex;
+  gap: 4px;
+  background: transparent;
+  animation: hero-progress-split 0.7s ease 1.5s both;
+}
+.hero-progress span {
+  flex: 1;
+  background: var(--clr-green-minor);
+  opacity: 0.3;
+}
+.hero-progress span.is-seen {
+  opacity: 1;
+}
+@keyframes hero-progress-split {
+  from {
+    gap: 0;
+  }
+}
+@media screen and (min-width: 992px) {
+  /* The longer endings (BY DESIGN, WITH A TEAM) get smaller where the
+     triangle leaves too little room; the line keeps its height, so nothing
+     below moves. Every heading stays on one line (asteroid.js cuts its
+     debris from single lines). */
+  .hero h2 {
+    white-space: nowrap;
+  }
+}
+@media screen and (min-width: 992px) and (min-height: 651px) {
+  .hero h2.hero-tail-long {
+    font-size: min(80px, 5.6vw);
+    line-height: clamp(60px, 8vw, 80px);
+  }
+}
+/* On the first pass the triangle pings softly now and then after each
+   rebuild: there is more. The animation name alternates per chapter, so it
+   starts over with every one. */
+@media screen and (min-width: 992px) and (prefers-reduced-motion: no-preference) {
+  .hero-img.story-hint #logo_2::after {
+    content: "";
+    position: absolute;
+    left: 124.75px;
+    top: 77.25px;
+    width: 260px;
+    height: 260px;
+    margin: -130px 0 0 -130px;
+    border-radius: 50%;
+    border: 2px solid rgba(0, 175, 100, 0.75);
+    box-shadow:
+      0 0 24px rgba(0, 175, 100, 0.5),
+      inset 0 0 24px rgba(172, 74, 156, 0.4);
+    /* behind the triangle: a wave out of the hole */
+    z-index: -1;
+    opacity: 0;
+    pointer-events: none;
+    animation: story-ping-a 9s ease-out 3.4s infinite;
+  }
+  .hero-img.story-hint-b #logo_2::after {
+    animation-name: story-ping-b;
+  }
+}
+@keyframes story-ping-a {
+  0% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  4% {
+    opacity: 0.9;
+  }
+  20%,
+  100% {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+@keyframes story-ping-b {
+  0% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  4% {
+    opacity: 0.9;
+  }
+  20%,
+  100% {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
 .hero-info h4 {
   color: var(--clr-dark);
   font-family: var(--ff-ternary);
